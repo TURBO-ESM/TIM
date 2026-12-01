@@ -1,6 +1,6 @@
 /**
  * @file tim_coms_infra.cpp
- * @brief Implementation of the TIM checksum service.
+ * @brief Implementation of the TIM reduction and checksum services.
  */
 
 #include <cstring>
@@ -50,6 +50,32 @@ amrex::Long local_checksum(amrex::Box const& bx, amrex::Array4<const amrex::Real
 } // namespace
 
 namespace TIM {
+
+int pe() { return amrex::ParallelDescriptor::MyProc(); }
+
+int root_pe() { return amrex::ParallelDescriptor::IOProcessorNumber(); }
+
+int npes() { return amrex::ParallelDescriptor::NProcs(); }
+
+void sum(int& value) { amrex::ParallelDescriptor::ReduceIntSum(value); }
+
+void sum(std::span<amrex::Long> values)
+{
+    if (values.empty()) return;
+    amrex::ParallelDescriptor::ReduceLongSum(values.data(), static_cast<int>(values.size()));
+}
+
+void sum(std::span<amrex::Real> values)
+{
+    if (values.empty()) return;
+    amrex::ParallelDescriptor::ReduceRealSum(values.data(), static_cast<int>(values.size()));
+}
+
+void max(std::span<amrex::Real> values)
+{
+    if (values.empty()) return;
+    amrex::ParallelDescriptor::ReduceRealMax(values.data(), static_cast<int>(values.size()));
+}
 
 amrex::Long checksum(amrex::Box const& bx,
                      amrex::Array4<const amrex::Real> const& arr,

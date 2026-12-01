@@ -1,0 +1,72 @@
+// Unit tests for TIM's reductions across PEs (pe, root_pe, npes, sum, max).
+// The expected values are written in terms of npes(), so the tests pass on
+// any rank count. A live runtime is provided by the shared entry point
+// (test_tim_main.cpp).
+
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include <AMReX_REAL.H>
+
+#include "tim_coms_infra.hpp"
+
+namespace {
+
+TEST(Reductions, RanksAreInRange) {
+    EXPECT_GE(TIM::npes(), 1);
+    EXPECT_GE(TIM::pe(), 0);
+    EXPECT_LT(TIM::pe(), TIM::npes());
+    EXPECT_GE(TIM::root_pe(), 0);
+    EXPECT_LT(TIM::root_pe(), TIM::npes());
+}
+
+TEST(Reductions, ExactlyOneRootPe) {
+    int n_root = (TIM::pe() == TIM::root_pe()) ? 1 : 0;
+    TIM::sum(n_root);
+    EXPECT_EQ(n_root, 1);
+}
+
+TEST(Reductions, SumInt) {
+    int one = 1;
+    TIM::sum(one);
+    EXPECT_EQ(one, TIM::npes());
+}
+
+TEST(Reductions, SumLongIsElementwise) {
+    // Values above 2^53 check that the sum is done in integers, not doubles.
+    constexpr amrex::Long big = (amrex::Long{1} << 60) + 1;
+    std::vector<amrex::Long> values{1, -2, (TIM::pe() == TIM::root_pe()) ? big : 0};
+    TIM::sum(values);
+    EXPECT_EQ(values[0], TIM::npes());
+    EXPECT_EQ(values[1], -2 * TIM::npes());
+    EXPECT_EQ(values[2], big);
+}
+
+TEST(Reductions, SumRealIsElementwise) {
+    std::vector<amrex::Real> values{0.25, 1.0};
+    TIM::sum(values);
+    EXPECT_EQ(values[0], 0.25 * TIM::npes());
+    EXPECT_EQ(values[1], 1.0 * TIM::npes());
+}
+
+TEST(Reductions, MaxRealIsElementwise) {
+    const bool root = (TIM::pe() == TIM::root_pe());
+    std::vector<amrex::Real> values{1.0, root ? 5.0 : 2.0, root ? -3.0 : -1.0};
+    TIM::max(values);
+    EXPECT_EQ(values[0], 1.0);
+    EXPECT_EQ(values[1], 5.0);
+    EXPECT_EQ(values[2], TIM::npes() > 1 ? -1.0 : -3.0);
+}
+
+TEST(Reductions, EmptySpansAreNoOps) {
+    std::vector<amrex::Long> longs;
+    std::vector<amrex::Real> reals;
+    TIM::sum(longs);
+    TIM::sum(reals);
+    TIM::max(reals);
+    EXPECT_TRUE(longs.empty());
+    EXPECT_TRUE(reals.empty());
+}
+
+}  // namespace

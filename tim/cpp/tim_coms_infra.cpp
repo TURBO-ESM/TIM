@@ -4,6 +4,7 @@
  */
 
 #include <cstring>
+#include <limits>
 
 #include <AMReX_Gpu.H>
 #include <AMReX_ParallelDescriptor.H>
@@ -59,22 +60,34 @@ int npes() { return amrex::ParallelDescriptor::NProcs(); }
 
 void sum(int& value) { amrex::ParallelDescriptor::ReduceIntSum(value); }
 
-void sum(std::span<amrex::Long> values)
+namespace {
+
+// The element count of a list, for the AMReX reductions, which take an int
+// count as MPI does. amrex::Vector::size() is an amrex::Long.
+int count(amrex::Long size)
 {
-    if (values.empty()) return;
-    amrex::ParallelDescriptor::ReduceLongSum(values.data(), static_cast<int>(values.size()));
+    AMREX_ALWAYS_ASSERT(size <= std::numeric_limits<int>::max());
+    return static_cast<int>(size);
 }
 
-void sum(std::span<amrex::Real> values)
+} // namespace
+
+void sum(amrex::Vector<amrex::Long>& values)
 {
     if (values.empty()) return;
-    amrex::ParallelDescriptor::ReduceRealSum(values.data(), static_cast<int>(values.size()));
+    amrex::ParallelDescriptor::ReduceLongSum(values.dataPtr(), count(values.size()));
 }
 
-void max(std::span<amrex::Real> values)
+void sum(amrex::Vector<amrex::Real>& values)
 {
     if (values.empty()) return;
-    amrex::ParallelDescriptor::ReduceRealMax(values.data(), static_cast<int>(values.size()));
+    amrex::ParallelDescriptor::ReduceRealSum(values.dataPtr(), count(values.size()));
+}
+
+void max(amrex::Vector<amrex::Real>& values)
+{
+    if (values.empty()) return;
+    amrex::ParallelDescriptor::ReduceRealMax(values.dataPtr(), count(values.size()));
 }
 
 amrex::Long checksum(amrex::Box const& bx,

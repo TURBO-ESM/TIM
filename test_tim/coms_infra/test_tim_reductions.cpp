@@ -3,11 +3,10 @@
 // any rank count. A live runtime is provided by the shared entry point
 // (test_tim_main.cpp).
 
-#include <vector>
-
 #include <gtest/gtest.h>
 
 #include <AMReX_REAL.H>
+#include <AMReX_Vector.H>
 
 #include "tim_coms_infra.hpp"
 
@@ -36,7 +35,7 @@ TEST(Reductions, SumInt) {
 TEST(Reductions, SumLongIsElementwise) {
     // Values above 2^53 check that the sum is done in integers, not doubles.
     constexpr amrex::Long big = (amrex::Long{1} << 60) + 1;
-    std::vector<amrex::Long> values{1, -2, (TIM::pe() == TIM::root_pe()) ? big : 0};
+    amrex::Vector<amrex::Long> values{1, -2, (TIM::pe() == TIM::root_pe()) ? big : 0};
     TIM::sum(values);
     EXPECT_EQ(values[0], TIM::npes());
     EXPECT_EQ(values[1], -2 * TIM::npes());
@@ -44,7 +43,7 @@ TEST(Reductions, SumLongIsElementwise) {
 }
 
 TEST(Reductions, SumRealIsElementwise) {
-    std::vector<amrex::Real> values{0.25, 1.0};
+    amrex::Vector<amrex::Real> values{0.25, 1.0};
     TIM::sum(values);
     EXPECT_EQ(values[0], 0.25 * TIM::npes());
     EXPECT_EQ(values[1], 1.0 * TIM::npes());
@@ -52,16 +51,16 @@ TEST(Reductions, SumRealIsElementwise) {
 
 TEST(Reductions, MaxRealIsElementwise) {
     const bool root = (TIM::pe() == TIM::root_pe());
-    std::vector<amrex::Real> values{1.0, root ? 5.0 : 2.0, root ? -3.0 : -1.0};
+    amrex::Vector<amrex::Real> values{1.0, root ? 5.0 : 2.0, root ? -3.0 : -1.0};
     TIM::max(values);
     EXPECT_EQ(values[0], 1.0);
     EXPECT_EQ(values[1], 5.0);
     EXPECT_EQ(values[2], TIM::npes() > 1 ? -1.0 : -3.0);
 }
 
-TEST(Reductions, EmptySpansAreNoOps) {
-    std::vector<amrex::Long> longs;
-    std::vector<amrex::Real> reals;
+TEST(Reductions, EmptyListsAreNoOps) {
+    amrex::Vector<amrex::Long> longs;
+    amrex::Vector<amrex::Real> reals;
     TIM::sum(longs);
     TIM::sum(reals);
     TIM::max(reals);

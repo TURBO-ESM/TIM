@@ -8,11 +8,11 @@
  */
 
 #include <optional>
-#include <span>
 
 #include <AMReX_Array4.H>
 #include <AMReX_Box.H>
 #include <AMReX_MultiFab.H>
+#include <AMReX_Vector.H>
 
 /// @brief TURBO Infrastructure for MOM (TIM) — the C++ infrastructure layer.
 namespace TIM {
@@ -37,19 +37,22 @@ namespace TIM {
     ///        in place. FMS's mpp_sum. A collective call. Integer sums are
     ///        exact, so the result does not depend on the order of the
     ///        additions.
-    /// @param values The values. On return, the sums over all PEs.
-    void sum(std::span<amrex::Long> values);
+    /// @param values The values. On return, the sums over all PEs. Every PE
+    ///        must pass the same number of values.
+    void sum(amrex::Vector<amrex::Long>& values);
 
     /// @brief Sum each element of a list of reals across all PEs, in place.
     ///        FMS's mpp_sum. A collective call. The sum is not reproducing:
     ///        its rounding can depend on the number of PEs.
-    /// @param values The values. On return, the sums over all PEs.
-    void sum(std::span<amrex::Real> values);
+    /// @param values The values. On return, the sums over all PEs. Every PE
+    ///        must pass the same number of values.
+    void sum(amrex::Vector<amrex::Real>& values);
 
     /// @brief Take the maximum of each element of a list of reals across all
     ///        PEs, in place. FMS's mpp_max. A collective call.
-    /// @param values The values. On return, the maxima over all PEs.
-    void max(std::span<amrex::Real> values);
+    /// @param values The values. On return, the maxima over all PEs. Every PE
+    ///        must pass the same number of values.
+    void max(amrex::Vector<amrex::Real>& values);
 
     /// @brief Bitwise checksum of a distributed field.
     /// @param bx        Region to compute checksum of.

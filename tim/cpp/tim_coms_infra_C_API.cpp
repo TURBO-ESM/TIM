@@ -1,6 +1,6 @@
 /**
  * @file tim_coms_infra_C_API.cpp
- * @brief C-API translation unit of the TIM checksum service.
+ * @brief C-API translation unit of the TIM reduction and checksum services.
  */
 
 #include "tim_coms_infra_C_API.h"
@@ -8,6 +8,9 @@
 
 #include <AMReX_Arena.H>
 #include <AMReX_Gpu.H>
+#include <AMReX_INT.H>
+#include <AMReX_REAL.H>
+#include <AMReX_Vector.H>
 
 int64_t tim_chksum_c(const RealArray_C* field_HOST, double* mask_val)
 {
@@ -41,4 +44,29 @@ int64_t tim_chksum_c(const RealArray_C* field_HOST, double* mask_val)
     amrex::The_Arena()->free(device_array);
 
     return chksum;
+}
+
+void tim_sum_int_c(int* value)
+{
+    TIM::sum(*value);
+}
+
+// The lists are copied into an amrex::Vector for the TIM call and back. They
+// are short (a few values per call in MOM6), and the copy converts between
+// the C types and amrex::Long and amrex::Real, whatever their widths.
+
+void tim_sum_int64_c(int64_t* values, int64_t count)
+{
+    if (count <= 0) return;
+    amrex::Vector<amrex::Long> list(values, values + count);
+    TIM::sum(list);
+    for (int64_t n = 0; n < count; ++n) values[n] = static_cast<int64_t>(list[n]);
+}
+
+void tim_max_double_c(double* values, int64_t count)
+{
+    if (count <= 0) return;
+    amrex::Vector<amrex::Real> list(values, values + count);
+    TIM::max(list);
+    for (int64_t n = 0; n < count; ++n) values[n] = static_cast<double>(list[n]);
 }

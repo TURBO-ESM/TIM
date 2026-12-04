@@ -66,6 +66,7 @@ if(AMReX_GPU_BACKEND STREQUAL "CUDA")
     domain/test_tim_domain.cpp
     time/test_tim_time.cpp
     coms_infra/test_tim_checksum.cpp
+    coms_infra/test_tim_reductions.cpp
     PROPERTIES LANGUAGE CUDA)
 endif()
 
@@ -104,6 +105,11 @@ add_executable(test_tim_checksum
   coms_infra/test_tim_checksum.cpp
 )
 
+add_executable(test_tim_reductions
+  test_tim_main.cpp
+  coms_infra/test_tim_reductions.cpp
+)
+
 target_link_libraries(test_tim_smoke
   GTest::gtest
   tim
@@ -135,6 +141,11 @@ target_link_libraries(test_tim_time
 )
 
 target_link_libraries(test_tim_checksum
+  GTest::gtest
+  tim
+)
+
+target_link_libraries(test_tim_reductions
   GTest::gtest
   tim
 )
@@ -173,7 +184,11 @@ gtest_discover_tests(test_tim_checksum
   DISCOVERY_MODE PRE_TEST
   PROPERTIES LABELS "unit")
 
+gtest_discover_tests(test_tim_reductions
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES LABELS "unit")
+
 foreach(tim_test test_tim_io_smoke test_tim_runtime_owner test_tim_runtime_guest
-                 test_tim_domain)
+                 test_tim_domain test_tim_reductions)
   tim_add_mpi_test(${tim_test} RANKS 2)
 endforeach()

@@ -1,9 +1,10 @@
 /**
  * @file tim_coms_infra.cpp
- * @brief Implementation of the TIM checksum service.
+ * @brief Implementation of the TIM reduction and checksum services.
  */
 
 #include <cstring>
+#include <limits>
 
 #include <AMReX_Gpu.H>
 #include <AMReX_ParallelDescriptor.H>
@@ -50,6 +51,44 @@ amrex::Long local_checksum(amrex::Box const& bx, amrex::Array4<const amrex::Real
 } // namespace
 
 namespace TIM {
+
+int pe() { return amrex::ParallelDescriptor::MyProc(); }
+
+int root_pe() { return amrex::ParallelDescriptor::IOProcessorNumber(); }
+
+int npes() { return amrex::ParallelDescriptor::NProcs(); }
+
+void sum(int& value) { amrex::ParallelDescriptor::ReduceIntSum(value); }
+
+namespace {
+
+// The element count of a list, for the AMReX reductions, which take an int
+// count as MPI does. amrex::Vector::size() is an amrex::Long.
+int count(amrex::Long size)
+{
+    AMREX_ALWAYS_ASSERT(size <= std::numeric_limits<int>::max());
+    return static_cast<int>(size);
+}
+
+} // namespace
+
+void sum(amrex::Vector<amrex::Long>& values)
+{
+    if (values.empty()) return;
+    amrex::ParallelDescriptor::ReduceLongSum(values.dataPtr(), count(values.size()));
+}
+
+void sum(amrex::Vector<amrex::Real>& values)
+{
+    if (values.empty()) return;
+    amrex::ParallelDescriptor::ReduceRealSum(values.dataPtr(), count(values.size()));
+}
+
+void max(amrex::Vector<amrex::Real>& values)
+{
+    if (values.empty()) return;
+    amrex::ParallelDescriptor::ReduceRealMax(values.dataPtr(), count(values.size()));
+}
 
 amrex::Long checksum(amrex::Box const& bx,
                      amrex::Array4<const amrex::Real> const& arr,

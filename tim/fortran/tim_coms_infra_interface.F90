@@ -45,6 +45,7 @@ end interface
 interface tim_sum
   module procedure tim_sum_int32_0d
   module procedure tim_sum_int64_1d
+  module procedure tim_sum_int64_2d
 end interface tim_sum
 
 !> Maximum across all PEs, in place (FMS mpp_max without a pelist). Collective.
@@ -110,6 +111,18 @@ subroutine tim_sum_int64_1d(field, length)
   if (length <= 0) return
   call tim_sum_int64_c(field(1:length), int(length, c_int64_t))
 end subroutine tim_sum_int64_1d
+
+!> Sum each of the first length elements of field, in array element order,
+!! across all PEs, in place. A section that is not contiguous is copied in
+!! and out by the compiler.
+subroutine tim_sum_int64_2d(field, length)
+  integer(kind=int64), dimension(:,:), intent(inout) :: field  !< The values to add, the sums upon return
+  integer,                             intent(in)    :: length !< Number of elements in field to add,
+                                                               !! usually the product of the array sizes
+
+  if (length <= 0) return
+  call tim_sum_int64_c(field, int(length, c_int64_t))
+end subroutine tim_sum_int64_2d
 
 !> Take the maximum of each of the first length elements of field across all
 !! PEs, in place. The values pass through a c_double buffer, so default reals

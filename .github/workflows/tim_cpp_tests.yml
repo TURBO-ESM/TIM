@@ -59,6 +59,7 @@ jobs:
           cmake -S test_tim -B build \
             -DCMAKE_BUILD_TYPE=Release \
             -DTIM_IO_CHECK_COLLECTIVE=ON \
+            -DCMAKE_EXE_LINKER_FLAGS=-fno-lto \
             -DCMAKE_PREFIX_PATH=${{ github.workspace }}/amrex-install
 
       - name: Build tests

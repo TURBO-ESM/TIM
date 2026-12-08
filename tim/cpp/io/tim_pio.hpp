@@ -68,7 +68,10 @@
 /// aborts the run in one of those calls. With the serial I/O types, PIO itself
 /// aborts there, and its message does not name the file. A read, or a write,
 /// that overlaps buffered data of the same variable first syncs the file, so
-/// reads see earlier writes and the later of two writes wins.
+/// reads see earlier writes and the later of two writes wins. That sync writes
+/// every buffered write of the file, so reading back data that may still be
+/// buffered is costly. Writing each variable once per record, in increasing
+/// record order, never causes one.
 namespace TIM::pio {
 
 /// @brief An I/O system, from init_io_system().
@@ -249,6 +252,15 @@ void free_io_system(IoSystemId io_system);
 ///
 /// No global position may be listed twice, by one compute rank or by two.
 /// Aborts naming the position otherwise.
+///
+/// With Rearranger::Box, PIO can crash on very large arrays. Each I/O rank
+/// receives the 8-byte indices of the listed entries in its block of the
+/// array, and PIO crashes when those from all compute ranks but the last reach
+/// 2 GiB (2^28 indices). The call aborts when that crash is certain, which is
+/// when it would happen even if PIO spread the entries evenly over all the I/O
+/// ranks asked for. PIO may use fewer I/O ranks, with uneven blocks, so it can
+/// crash below that. For very large arrays, use plenty of I/O ranks or
+/// Rearranger::Subset.
 /// @param io_system The I/O system that the decomposition belongs to.
 /// @param type The type of the buffers: DataType::Float or DataType::Double.
 /// @param dims The lengths of the global array's dimensions.

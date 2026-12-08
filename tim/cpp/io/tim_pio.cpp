@@ -873,14 +873,43 @@ DecompId make_decomp(const IoSystemId io_system_id, const DataType type, const s
     if (map.size() > static_cast<std::size_t>(INT_MAX)) {
         fail(where, "the map of compute rank " + std::to_string(io_system.rank) + " has more than INT_MAX entries.");
     }
+    std::int64_t listed = 0;  // The entries other than 0.
     for (std::size_t n = 0; n < map.size(); ++n) {
         if (map[n] < 0 || map[n] > n_global) {
             fail(where, "map entry " + std::to_string(n) + " of compute rank " + std::to_string(io_system.rank) +
                             " is " + std::to_string(map[n]) + ", outside 0 to " + std::to_string(n_global) + ".");
         }
+        listed += map[n] != 0 ? 1 : 0;
     }
+    // PIO's box rearranger sends each I/O rank the listed entries in its block
+    // of the array, in one MPI_Alltoallw whose displacements count bytes in an
+    // int. An I/O rank places the indices from each compute rank after those
+    // from the compute ranks before it, so PIO crashes when the indices from
+    // all but the last of them reach 2 GiB. Some I/O rank receives at least
+    // total / n_io_ranks entries, and the last compute rank sends it at most
+    // max_listed, so the crash is certain when the difference reaches 2^28.
+    // This aborts only then. PIO can crash below that bound, because it may
+    // use fewer I/O ranks than asked for, with uneven blocks, and does not
+    // expose them. The send displacements are int bytes too, but they count
+    // only a compute rank's entries for earlier I/O ranks, which also depends
+    // on the blocks, so they are not checked.
     std::vector<std::int64_t> lengths(dims.begin(), dims.end());
     check_collective(io_system, where, Signature(where).add(static_cast<std::int64_t>(type)).add(lengths));
+    if (!read_only && io_system.rearranger == Rearranger::Box) {
+        constexpr std::int64_t kMaxBoxIndices = INT_MAX / static_cast<std::int64_t>(sizeof(PIO_Offset));
+        std::int64_t total = 0;
+        std::int64_t max_listed = 0;
+        MPI_Allreduce(&listed, &total, 1, MPI_INT64_T, MPI_SUM, io_system.comm);
+        MPI_Allreduce(&listed, &max_listed, 1, MPI_INT64_T, MPI_MAX, io_system.comm);
+        const std::int64_t per_io_rank = (total + io_system.n_io_ranks - 1) / io_system.n_io_ranks;
+        if (per_io_rank - max_listed > kMaxBoxIndices) {
+            fail(where, "the maps list " + std::to_string(total) + " entries, at most " + std::to_string(max_listed) +
+                            " on one compute rank. With " + std::to_string(io_system.n_io_ranks) +
+                            " I/O ranks, PIO's box rearranger would place indices at an offset of 2 GiB or more "
+                            "in an I/O rank's receive buffer, which it cannot do. Use more I/O ranks, or "
+                            "Rearranger::Subset.");
+        }
+    }
     if (!read_only) {
         check_unique(io_system, n_global, {dims.begin(), dims.end()}, map, where);
     }

@@ -162,6 +162,22 @@ int main(int argc, char** argv) {
         }
         return finish("SKIPPED", "this PIO build has every I/O type");
     }
+    if (c == "box_too_large") {
+        // Each compute rank lists x entries, all for the one I/O rank, and x is
+        // just over 2^28 / (nranks - 1). The indices from all compute ranks but
+        // the last then reach 2 GiB. On 4 ranks each map takes about 0.7 GiB.
+        if (nranks < 2) {
+            return finish("SKIPPED", "the case needs two ranks or more");
+        }
+        const tp::IoSystemId io_system = tp::init_io_system(MPI_COMM_WORLD, {});
+        const std::int64_t per_rank = (std::int64_t{1} << 28) / (nranks - 1) + 1;
+        std::vector<std::int64_t> map(static_cast<std::size_t>(per_rank));
+        for (std::int64_t n = 0; n < per_rank; ++n) {
+            map[static_cast<std::size_t>(n)] = rank_ * per_rank + n + 1;
+        }
+        tp::init_decomp(io_system, tp::DataType::Double, std::vector<int>{static_cast<int>(per_rank * nranks)}, map);
+        return finish("NO ABORT", c);
+    }
     if (c == "repeated_write_index") {
         const tp::IoSystemId io_system = tp::init_io_system(MPI_COMM_WORLD, {});
         const std::vector<std::int64_t> map{1, 3 * rank_ + 2, 1};  // repeated on one compute rank and across them

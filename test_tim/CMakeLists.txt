@@ -13,6 +13,8 @@
 #
 # Labels: `unit` runs every test case serially, one ctest entry per case;
 # `mpi<N>` runs whole test executables on N MPI ranks (e.g. ctest -L mpi2).
+# `large` runs tests that need several GiB of memory (ctest -L large). CI
+# and ./build.sh --tests do not run them.
 # A Debug build, or one configured with -DTIM_IO_CHECK_COLLECTIVE=ON, also
 # tests the check that every compute rank makes each collective I/O call.
 
@@ -68,22 +70,29 @@ function(tim_add_mpi_test target)
   endforeach()
 endfunction()
 
-# tim_add_abort_test(<case> [IO_TYPE <type>] EXPECT <regex>)
-#   Run test_tim_pio_abort <case> [<type>] on 2 ranks, as ctest entry
-#   test_tim_pio_abort_<case>[_<type>] with label mpi2. It passes when the
-#   output matches EXPECT, fails when the program prints "NO ABORT", and is
-#   skipped when it prints "SKIPPED".
+# tim_add_abort_test(<case> [IO_TYPE <type>] [RANKS <n>] [LARGE] EXPECT <regex>)
+#   Run test_tim_pio_abort <case> [<type>] on n ranks (2 by default), as ctest
+#   entry test_tim_pio_abort_<case>[_<type>] with label mpi<n>, or with label
+#   large when LARGE is given. It passes when the output matches EXPECT, fails
+#   when the program prints "NO ABORT", and is skipped when it prints "SKIPPED".
 function(tim_add_abort_test case)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "" "IO_TYPE;EXPECT" "")
+  cmake_parse_arguments(PARSE_ARGV 1 arg "LARGE" "IO_TYPE;RANKS;EXPECT" "")
   set(name test_tim_pio_abort_${case})
   if(arg_IO_TYPE)
     string(APPEND name _${arg_IO_TYPE})
   endif()
+  if(NOT arg_RANKS)
+    set(arg_RANKS 2)
+  endif()
+  set(label mpi${arg_RANKS})
+  if(arg_LARGE)
+    set(label large)
+  endif()
   add_test(NAME ${name}
-    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${arg_RANKS} ${MPIEXEC_PREFLAGS}
             $<TARGET_FILE:test_tim_pio_abort> ${MPIEXEC_POSTFLAGS} ${case} ${arg_IO_TYPE})
   set_tests_properties(${name} PROPERTIES
-    LABELS "mpi2" PROCESSORS 2 TIMEOUT 120
+    LABELS "${label}" PROCESSORS ${arg_RANKS} TIMEOUT 120
     PASS_REGULAR_EXPRESSION "${arg_EXPECT}"
     FAIL_REGULAR_EXPRESSION "NO ABORT"
     SKIP_REGULAR_EXPRESSION "SKIPPED")
@@ -255,6 +264,9 @@ tim_add_abort_test(free_io_system_with_open_file
   EXPECT "free_io_system: 1 files and 2 decompositions of the I/O system are still open")
 tim_add_abort_test(repeated_write_index
   EXPECT "init_decomp: the maps list the global element \\(0\\) \\(map entry 1\\) more than once")
+# About 3 GiB of maps in all.
+tim_add_abort_test(box_too_large RANKS 4 LARGE
+  EXPECT "init_decomp: the maps list [0-9]+ entries, at most [0-9]+ on one compute rank")
 tim_add_abort_test(missing_io_type
   EXPECT "create_file: this PIO build has no IoType::")
 # A failed write while flushing buffered data is caught by TIM::pio, by

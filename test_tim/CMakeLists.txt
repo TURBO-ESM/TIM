@@ -13,6 +13,10 @@
 #
 # Labels: `unit` runs every test case serially, one ctest entry per case;
 # `mpi<N>` runs whole test executables on N MPI ranks (e.g. ctest -L mpi2).
+# `large` runs tests that need several GiB of memory (ctest -L large). CI
+# and ./build.sh --tests do not run them.
+# A Debug build, or one configured with -DTIM_IO_CHECK_COLLECTIVE=ON, also
+# tests the check that every compute rank makes each collective I/O call.
 
 # Standalone configuration: provide what the top-level build provides
 # otherwise. AMReX comes from CMAKE_PREFIX_PATH. tim/cpp resolves PIO for the
@@ -43,17 +47,55 @@ if(NOT GTest_FOUND)
 endif()
 enable_testing()
 
-# tim_add_mpi_test(<target> RANKS <n>...)
+# The tests that call PIO themselves link it directly: tim_io keeps it private.
+# The imported target that tim/cpp found is not visible in this directory, so
+# find it again (a no-op when PIO was built from source).
+include("${CMAKE_CURRENT_SOURCE_DIR}/../tim/cpp/cmake/FindOrFetchPIO.cmake")
+
+# tim_add_mpi_test(<target> RANKS <n>... [TIMEOUT <seconds>])
 #   Run the whole test executable under the MPI launcher once per rank count,
-#   as ctest entry <target>_np<n> with label mpi<n>.
+#   as ctest entry <target>_np<n> with label mpi<n>. A failure under MPI is
+#   often a hang, so every entry has a time limit: TIMEOUT, or 300 s.
 function(tim_add_mpi_test target)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "RANKS")
+  cmake_parse_arguments(PARSE_ARGV 1 arg "" "TIMEOUT" "RANKS")
+  if(NOT arg_TIMEOUT)
+    set(arg_TIMEOUT 300)
+  endif()
   foreach(n IN LISTS arg_RANKS)
     add_test(NAME ${target}_np${n}
       COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${n} ${MPIEXEC_PREFLAGS}
               $<TARGET_FILE:${target}> ${MPIEXEC_POSTFLAGS})
-    set_tests_properties(${target}_np${n} PROPERTIES LABELS "mpi${n}" PROCESSORS ${n})
+    set_tests_properties(${target}_np${n} PROPERTIES
+      LABELS "mpi${n}" PROCESSORS ${n} TIMEOUT ${arg_TIMEOUT})
   endforeach()
+endfunction()
+
+# tim_add_abort_test(<case> [IO_TYPE <type>] [RANKS <n>] [LARGE] EXPECT <regex>)
+#   Run test_tim_pio_abort <case> [<type>] on n ranks (2 by default), as ctest
+#   entry test_tim_pio_abort_<case>[_<type>] with label mpi<n>, or with label
+#   large when LARGE is given. It passes when the output matches EXPECT, fails
+#   when the program prints "NO ABORT", and is skipped when it prints "SKIPPED".
+function(tim_add_abort_test case)
+  cmake_parse_arguments(PARSE_ARGV 1 arg "LARGE" "IO_TYPE;RANKS;EXPECT" "")
+  set(name test_tim_pio_abort_${case})
+  if(arg_IO_TYPE)
+    string(APPEND name _${arg_IO_TYPE})
+  endif()
+  if(NOT arg_RANKS)
+    set(arg_RANKS 2)
+  endif()
+  set(label mpi${arg_RANKS})
+  if(arg_LARGE)
+    set(label large)
+  endif()
+  add_test(NAME ${name}
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${arg_RANKS} ${MPIEXEC_PREFLAGS}
+            $<TARGET_FILE:test_tim_pio_abort> ${MPIEXEC_POSTFLAGS} ${case} ${arg_IO_TYPE})
+  set_tests_properties(${name} PROPERTIES
+    LABELS "${label}" PROCESSORS ${arg_RANKS} TIMEOUT 120
+    PASS_REGULAR_EXPRESSION "${arg_EXPECT}"
+    FAIL_REGULAR_EXPRESSION "NO ABORT"
+    SKIP_REGULAR_EXPRESSION "SKIPPED")
 endfunction()
 
 if(AMReX_GPU_BACKEND STREQUAL "CUDA")
@@ -80,6 +122,14 @@ add_executable(test_tim_io_smoke
 
 add_executable(test_tim_io_decomp
   io/test_tim_io_decomp.cpp
+)
+
+add_executable(test_tim_pio
+  io/test_tim_pio.cpp
+)
+
+add_executable(test_tim_pio_abort
+  io/test_tim_pio_abort.cpp
 )
 
 add_executable(test_tim_runtime_owner
@@ -109,12 +159,23 @@ target_link_libraries(test_tim_smoke
   tim
 )
 
-# The AMReX-free layers link nothing above them: test_tim_io_smoke,
-# test_tim_io_decomp and test_tim_time are built without AMReX on their link or
-# include lines.
+# The AMReX-free layers link nothing above them: the io tests and test_tim_time
+# are built without AMReX on their link or include lines.
 target_link_libraries(test_tim_io_smoke
   GTest::gtest
   tim_io
+  PIO::PIO_C
+)
+
+target_link_libraries(test_tim_pio
+  GTest::gtest
+  tim_io
+  PIO::PIO_C
+)
+
+target_link_libraries(test_tim_pio_abort
+  tim_io
+  PIO::PIO_C
 )
 
 target_link_libraries(test_tim_io_decomp
@@ -153,6 +214,10 @@ gtest_discover_tests(test_tim_io_decomp
   DISCOVERY_MODE PRE_TEST
   PROPERTIES LABELS "unit")
 
+gtest_discover_tests(test_tim_pio
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES LABELS "unit" TIMEOUT 300)
+
 gtest_discover_tests(test_tim_runtime_owner
   DISCOVERY_MODE PRE_TEST
   PROPERTIES LABELS "unit")
@@ -177,3 +242,44 @@ foreach(tim_test test_tim_io_smoke test_tim_runtime_owner test_tim_runtime_guest
                  test_tim_domain)
   tim_add_mpi_test(${tim_test} RANKS 2)
 endforeach()
+
+tim_add_mpi_test(test_tim_pio RANKS 2 4)
+
+# The cases in which TIM::pio must abort, one ctest entry each.
+tim_add_abort_test(wrong_type
+  EXPECT "write_distributed: the variable holds float values, and the decomposition is for double")
+tim_add_abort_test(read_only_write
+  EXPECT "write_distributed: the decomposition is from init_read_decomp")
+tim_add_abort_test(short_buffer
+  EXPECT "write_distributed: the buffer of compute rank 1 has 2 elements, but its map has 3")
+tim_add_abort_test(record_on_fixed_dimension
+  EXPECT "write_distributed: the variable's dimensions are .* the record dimension in front of them")
+tim_add_abort_test(record_past_end
+  EXPECT "read_distributed: record 5 is outside the variable's 1 records")
+tim_add_abort_test(region_past_end
+  EXPECT "read_region: the region starts at .* which does not fit dimension 'i'")
+tim_add_abort_test(closed_file
+  EXPECT "sync_file: file 0 is not open")
+tim_add_abort_test(free_io_system_with_open_file
+  EXPECT "free_io_system: 1 files and 2 decompositions of the I/O system are still open")
+tim_add_abort_test(repeated_write_index
+  EXPECT "init_decomp: the maps list the global element \\(0\\) \\(map entry 1\\) more than once")
+# About 3 GiB of maps in all.
+tim_add_abort_test(box_too_large RANKS 4 LARGE
+  EXPECT "init_decomp: the maps list [0-9]+ entries, at most [0-9]+ on one compute rank")
+tim_add_abort_test(missing_io_type
+  EXPECT "create_file: this PIO build has no IoType::")
+# A failed write while flushing buffered data is caught by TIM::pio, by
+# PIO's own abort, or by MPI-IO, depending on the I/O type.
+foreach(io_type pnetcdf netcdf netcdf4c netcdf4p)
+  tim_add_abort_test(flush_failure IO_TYPE ${io_type}
+    EXPECT "TIM::pio::(sync|close)_file: .*failed|Abort with message")
+endforeach()
+if(TIM_IO_CHECK_COLLECTIVE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+  tim_add_abort_test(collective_skip
+    EXPECT "sync_file: compute rank 0 waited .* s for the other compute ranks")
+  tim_add_abort_test(collective_different
+    EXPECT "_file: compute rank [01] is in this call, but another compute rank")
+  tim_add_abort_test(collective_region_type
+    EXPECT "read_region: compute rank [01] is in this call, but another compute rank")
+endif()

@@ -168,9 +168,10 @@ struct Dimension {
 /// @brief The value of an attribute.
 ///
 /// Text reads as std::string, without trailing NUL characters. Integers of
-/// up to 16 bits and netCDF int read as std::vector<int>. Larger integers read
-/// as std::vector<double>. Any other type, such as netCDF-4 strings, reads as
-/// std::monostate.
+/// up to 16 bits and netCDF int read as std::vector<int>. Larger integers
+/// (netCDF uint, int64 and uint64) read as std::vector<double>, which holds
+/// integers exactly only up to 2^53: larger values lose precision, without a
+/// warning. Any other type, such as netCDF-4 strings, reads as std::monostate.
 using AttributeValue =
     std::variant<std::monostate, std::string, std::vector<int>, std::vector<float>, std::vector<double>>;
 
@@ -382,14 +383,23 @@ void put_attribute(VarId var, const std::string& name, const AttributeValue& val
 // the variable's type, except that a read may convert a Float variable to a
 // Double buffer.
 //
-// The variable's dimensions must be the decomposition's dimensions, or those
-// with one more in front. In the second case, record says which index of that
-// leading dimension to read or write. Otherwise, record is empty.
+// The variable's dimensions must be the decomposition's dimensions, or the
+// record dimension followed by them. In the second case, record says which
+// record to read or write. Otherwise, record is empty.
+//
+// To read a slice along another dimension, such as q(3, :, :) of a variable
+// q(n, k, i), use a decomposition from init_read_decomp() with all of q's
+// dimensions, whose maps list only positions in that slice. Its rearranger,
+// Rearranger::Subset, reads only the positions the maps list. With
+// Rearranger::Box, the default for init_decomp(), the I/O ranks would read
+// and hold all of q, split among them. read_region() can read the slice too,
+// but then every compute rank gets all of it, which costs memory for a large
+// field.
 
 /// @brief Read a variable, or one record of it, into each compute rank's buffer.
 /// @param var The variable.
 /// @param decomp A decomposition of the file's I/O system.
-/// @param record The record, when the variable has one dimension more than @p decomp.
+/// @param record The record, when the variable has the record dimension in front of the dimensions of @p decomp.
 /// @param out The buffer to fill.
 void read_distributed(VarId var, DecompId decomp, std::optional<int> record, std::span<float> out);
 /// @copydoc read_distributed(VarId, DecompId, std::optional<int>, std::span<float>)
@@ -400,7 +410,7 @@ void read_distributed(VarId var, DecompId decomp, std::optional<int> record, std
 /// buffered writes). @p decomp must be from init_decomp().
 /// @param var The variable.
 /// @param decomp A decomposition of the file's I/O system, for reading and writing.
-/// @param record The record, when the variable has one dimension more than @p decomp.
+/// @param record The record, when the variable has the record dimension in front of the dimensions of @p decomp.
 /// @param in The values to write.
 void write_distributed(VarId var, DecompId decomp, std::optional<int> record, std::span<const float> in);
 /// @copydoc write_distributed(VarId, DecompId, std::optional<int>, std::span<const float>)

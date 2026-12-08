@@ -49,12 +49,13 @@ const std::vector<IoKind> kAllKinds = {
     {"netcdf4p", tp::IoType::NetCDF4Parallel, tp::FileFormat::NetCDF4, PIO_IOTYPE_NETCDF4P},
 };
 
-// A file with a float variable f(i) and a double variable d(time, i) holding
-// one record, with each compute rank holding 3 values of i.
+// A file with a float variable f(i), a double variable d(time, i) holding one
+// record, and a double variable q(n, i), with each compute rank holding 3
+// values of i.
 struct Setup {
     tp::IoSystemId io_system;
     tp::FileId file;
-    tp::VarId f, d;
+    tp::VarId f, d, q;
     tp::DecompId write_double, read_double;
     std::vector<std::int64_t> map;
     std::vector<int> dims{3 * nranks};
@@ -72,6 +73,7 @@ struct Setup {
         const tp::DimId i = tp::define_dimension(file, "i", dims[0]);
         f = tp::define_variable(file, "f", tp::DataType::Float, std::vector{i});
         d = tp::define_variable(file, "d", tp::DataType::Double, std::vector{time, i});
+        q = tp::define_variable(file, "q", tp::DataType::Double, std::vector{tp::define_dimension(file, "n", 2), i});
         tp::end_define(file);
         tp::write_distributed(d, write_double, 0, std::vector<double>(3, 1.0));
     }
@@ -176,6 +178,8 @@ int main(int argc, char** argv) {
     } else if (c == "short_buffer") {
         tp::write_distributed(s.d, s.write_double, 1, std::vector<double>(rank_ == last ? 2 : 3, 2.0));
         tp::sync_file(s.file);
+    } else if (c == "record_on_fixed_dimension") {
+        tp::write_distributed(s.q, s.write_double, 0, std::vector<double>(3, 2.0));
     } else if (c == "record_past_end") {
         std::vector<double> out(3);
         tp::read_distributed(s.d, s.read_double, 5, out);
@@ -198,6 +202,17 @@ int main(int argc, char** argv) {
             tp::close_file(s.file);
         } else {
             tp::sync_file(s.file);
+        }
+    } else if (c == "collective_region_type") {
+        // The same region of f, read into float on the last compute rank and
+        // into double on the others.
+        const std::vector<std::int64_t> start{0}, count{2};
+        if (rank_ == last) {
+            std::vector<float> out(2);
+            tp::read_region(s.f, start, count, out);
+        } else {
+            std::vector<double> out(2);
+            tp::read_region(s.f, start, count, out);
         }
     } else {
         return finish("NO ABORT", "unknown case '" + c + "'");

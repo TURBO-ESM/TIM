@@ -243,6 +243,8 @@ tim_add_abort_test(read_only_write
   EXPECT "write_distributed: the decomposition is from init_read_decomp")
 tim_add_abort_test(short_buffer
   EXPECT "write_distributed: the buffer of compute rank 1 has 2 elements, but its map has 3")
+tim_add_abort_test(record_on_fixed_dimension
+  EXPECT "write_distributed: the variable's dimensions are .* the record dimension in front of them")
 tim_add_abort_test(record_past_end
   EXPECT "read_distributed: record 5 is outside the variable's 1 records")
 tim_add_abort_test(region_past_end
@@ -266,4 +268,6 @@ if(TIM_IO_CHECK_COLLECTIVE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     EXPECT "sync_file: compute rank 0 waited .* s for the other compute ranks")
   tim_add_abort_test(collective_different
     EXPECT "_file: compute rank [01] is in this call, but another compute rank")
+  tim_add_abort_test(collective_region_type
+    EXPECT "read_region: compute rank [01] is in this call, but another compute rank")
 endif()

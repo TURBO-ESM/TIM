@@ -652,7 +652,13 @@ void region(const VarId id, const Extents start, const Extents count, T* data, c
     auto [pio_start, pio_count] =
         check_region(file.header, var, start, count, length, data_type_of<T>(), sizeof(T), write, where);
     IoSystemRecord& io_system = tables().io_systems.get(file.io_system);
-    check_collective(io_system, where, Signature(where).add(file.serial).add(id.index).add(start).add(count));
+    check_collective(io_system, where,
+                     Signature(where)
+                         .add(file.serial)
+                         .add(id.index)
+                         .add(static_cast<std::int64_t>(data_type_of<T>()))
+                         .add(start)
+                         .add(count));
     const Block block{{start.begin(), start.end()}, {count.begin(), count.end()}};
     sync_if_overlapping(file, id.index, block, where);
     T scratch{};
@@ -718,7 +724,10 @@ void distributed(const VarId id, const DecompId decomp_id, const std::optional<i
                         " elements, but its map has " + std::to_string(decomp.map_length) + ".");
     }
 
-    // The variable's dimensions: the decomposition's, or one more in front.
+    // The variable's dimensions: the decomposition's, or the record dimension
+    // followed by them. PIO keeps a record index on the variable, and buffers
+    // writes of variables with and without a record dimension apart, so a
+    // record on any other dimension would break later calls.
     std::vector<std::int64_t> var_lengths, decomp_lengths(decomp.dims.begin(), decomp.dims.end());
     for (const int d : var.dims) {
         var_lengths.push_back(file.header.dimensions[static_cast<std::size_t>(d)].length);
@@ -728,19 +737,18 @@ void distributed(const VarId id, const DecompId decomp_id, const std::optional<i
                            std::equal(decomp_lengths.begin(), decomp_lengths.end(), var_lengths.begin() + extra);
     const bool first_is_record =
         !var.dims.empty() && file.header.dimensions[static_cast<std::size_t>(var.dims[0])].is_record;
-    if (!same_dims || (extra == 0 && first_is_record)) {
+    if (!same_dims || first_is_record != (extra == 1)) {
         fail(where, "the variable's dimensions are " + list(var_lengths) + ", and the decomposition's are " +
                         list(decomp_lengths) +
-                        ". They must be equal, or the variable must have one more in front, which a record "
-                        "dimension must be.");
+                        ". They must be equal, or the variable must have the record dimension in front of them.");
     }
     if (extra == 1 && !record) {
-        fail(where, "the variable has one dimension more than the decomposition, so a record is needed.");
+        fail(where, "the variable has a record dimension, so a record is needed.");
     }
     if (extra == 0 && record) {
         fail(where, "a record was given, but the variable has the decomposition's dimensions.");
     }
-    if (record && (*record < 0 || (!(write && first_is_record) && *record >= var_lengths[0]))) {
+    if (record && (*record < 0 || (!write && *record >= var_lengths[0]))) {
         fail(where, "record " + std::to_string(*record) + " is outside the variable's " +
                         std::to_string(var_lengths[0]) + " records.");
     }

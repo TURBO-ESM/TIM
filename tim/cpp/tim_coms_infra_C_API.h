@@ -31,7 +31,7 @@ void tim_sum_int_c(int* value);
 ///        the result does not depend on the order of the additions.
 /// @param values The values (host). On return, the sums over all PEs.
 /// @param count  The number of values. Every PE must pass the same count.
-///               Nothing is done if it is not positive.
+///               Nothing is done if it is 0; a negative count aborts.
 void tim_sum_int64_c(int64_t* values, int64_t count);
 
 /// @brief C entry point for TIM::max over a list of reals (FMS mpp_max). Each
@@ -39,7 +39,7 @@ void tim_sum_int64_c(int64_t* values, int64_t count);
 ///        whole AMReX communicator.
 /// @param values The values (host). On return, the maxima over all PEs.
 /// @param count  The number of values. Every PE must pass the same count.
-///               Nothing is done if it is not positive.
+///               Nothing is done if it is 0; a negative count aborts.
 void tim_max_double_c(double* values, int64_t count);
 
 #ifdef __cplusplus

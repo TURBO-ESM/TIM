@@ -108,7 +108,7 @@ subroutine tim_sum_int64_1d(field, length)
   integer(kind=int64), dimension(:), intent(inout) :: field  !< The values to add, the sums upon return
   integer,                           intent(in)    :: length !< Number of elements in field to add
 
-  if (length <= 0) return
+  if (length == 0) return  ! A negative length is passed on, so the C side aborts.
   call tim_sum_int64_c(field(1:length), int(length, c_int64_t))
 end subroutine tim_sum_int64_1d
 
@@ -120,7 +120,7 @@ subroutine tim_sum_int64_2d(field, length)
   integer,                             intent(in)    :: length !< Number of elements in field to add,
                                                                !! usually the product of the array sizes
 
-  if (length <= 0) return
+  if (length == 0) return  ! A negative length is passed on, so the C side aborts.
   call tim_sum_int64_c(field, int(length, c_int64_t))
 end subroutine tim_sum_int64_2d
 
@@ -132,7 +132,7 @@ subroutine tim_max_real_1d(field, length)
   integer,            intent(in)    :: length !< Number of elements in field to compare
   real(c_double) :: buffer(max(length, 0))
 
-  if (length <= 0) return
+  if (length == 0) return  ! A negative length is passed on, so the C side aborts.
   buffer(:) = real(field(1:length), c_double)
   call tim_max_double_c(buffer, int(length, c_int64_t))
   field(1:length) = real(buffer(:), kind(field))

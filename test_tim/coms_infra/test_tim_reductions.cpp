@@ -101,15 +101,18 @@ TEST(ReductionsCApi, MaxDoubleIsElementwiseAndStopsAtCount) {
     EXPECT_EQ(values[3], 42.0);
 }
 
-TEST(ReductionsCApi, NonPositiveCountsAreNoOps) {
+TEST(ReductionsCApi, ZeroCountsAreNoOps) {
     std::int64_t longs[1] = {7};
     double reals[1] = {7.0};
     tim_sum_int64_c(longs, 0);
-    tim_sum_int64_c(longs, -1);
     tim_max_double_c(reals, 0);
-    tim_max_double_c(reals, -1);
     EXPECT_EQ(longs[0], 7);
     EXPECT_EQ(reals[0], 7.0);
 }
+
+// A negative count aborts through TIM::abort (returning early on it would leave
+// the other ranks hanging in the collective). That is not checked here: MPI is
+// live in this executable, and MPI_Abort from a death test's forked child can
+// take down the whole job.
 
 }  // namespace

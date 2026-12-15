@@ -5,12 +5,15 @@
 
 #include "tim_coms_infra_C_API.h"
 #include "tim_coms_infra.hpp"
+#include "core/tim_abort.hpp"
 
 #include <AMReX_Arena.H>
 #include <AMReX_Gpu.H>
 #include <AMReX_INT.H>
 #include <AMReX_REAL.H>
 #include <AMReX_Vector.H>
+
+#include <string>
 
 int64_t tim_chksum_c(const RealArray_C* field_HOST, double* mask_val)
 {
@@ -54,10 +57,25 @@ void tim_sum_int_c(int* value)
 // The lists are copied into an amrex::Vector for the TIM call and back. They
 // are short (a few values per call in MOM6), and the copy converts between
 // the C types and amrex::Long and amrex::Real, whatever their widths.
+//
+// A negative count is a caller bug. Returning early on it would hang the run
+// if only some ranks hit it (they skip the collective the others are in), so
+// it aborts. A count of 0 is a valid empty reduction and does nothing.
+
+namespace {
+
+void check_count(const char* caller, int64_t count)
+{
+    if (count < 0)
+        TIM::abort(std::string(caller) + ": negative count " + std::to_string(count));
+}
+
+} // namespace
 
 void tim_sum_int64_c(int64_t* values, int64_t count)
 {
-    if (count <= 0) return;
+    check_count("tim_sum_int64_c", count);
+    if (count == 0) return;
     amrex::Vector<amrex::Long> list(values, values + count);
     TIM::sum(list);
     for (int64_t n = 0; n < count; ++n) values[n] = static_cast<int64_t>(list[n]);
@@ -65,7 +83,8 @@ void tim_sum_int64_c(int64_t* values, int64_t count)
 
 void tim_max_double_c(double* values, int64_t count)
 {
-    if (count <= 0) return;
+    check_count("tim_max_double_c", count);
+    if (count == 0) return;
     amrex::Vector<amrex::Real> list(values, values + count);
     TIM::max(list);
     for (int64_t n = 0; n < count; ++n) values[n] = static_cast<double>(list[n]);

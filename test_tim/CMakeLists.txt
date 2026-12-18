@@ -75,6 +75,8 @@ endfunction()
 #   entry test_tim_pio_abort_<case>[_<type>] with label mpi<n>, or with label
 #   large when LARGE is given. It passes when the output matches EXPECT, fails
 #   when the program prints "NO ABORT", and is skipped when it prints "SKIPPED".
+#   run_abort_test.cmake runs it, so that each rank writes its output to a file
+#   and no message is lost when MPI_Abort ends the job.
 function(tim_add_abort_test case)
   cmake_parse_arguments(PARSE_ARGV 1 arg "LARGE" "IO_TYPE;RANKS;EXPECT" "")
   set(name test_tim_pio_abort_${case})
@@ -89,7 +91,9 @@ function(tim_add_abort_test case)
     set(label large)
   endif()
   add_test(NAME ${name}
-    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${arg_RANKS} ${MPIEXEC_PREFLAGS}
+    COMMAND ${CMAKE_COMMAND} -DLOG=${CMAKE_CURRENT_BINARY_DIR}/abort_logs/${name}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_abort_test.cmake --
+            ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${arg_RANKS} ${MPIEXEC_PREFLAGS}
             $<TARGET_FILE:test_tim_pio_abort> ${MPIEXEC_POSTFLAGS} ${case} ${arg_IO_TYPE})
   set_tests_properties(${name} PROPERTIES
     LABELS "${label}" PROCESSORS ${arg_RANKS} TIMEOUT 120

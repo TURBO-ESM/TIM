@@ -16,7 +16,9 @@
 #include <bit>
 #include <cerrno>
 #include <climits>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -1275,6 +1277,19 @@ VarId define_variable(const FileId id, const std::string& name, const DataType t
     const Where where{"define_variable", file.path, name};
     if (nc_type_of(type) == NC_NAT) {
         fail(where, "a variable holds int, float or double values.");
+    }
+    if (fill) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%g", *fill);
+        // Converting a double outside the range of int to int is undefined,
+        // and a fraction would be cut off.
+        if (type == DataType::Int && !(*fill >= INT_MIN && *fill <= INT_MAX && *fill == std::trunc(*fill))) {
+            fail(where, std::string("the fill value ") + text + " is not a whole number in the range of int.");
+        }
+        // A finite double beyond the range of float would become infinity.
+        if (type == DataType::Float && std::isfinite(*fill) && std::abs(*fill) > std::numeric_limits<float>::max()) {
+            fail(where, std::string("the fill value ") + text + " is beyond the range of float.");
+        }
     }
     std::vector<int> dimids;
     for (std::size_t d = 0; d < dims.size(); ++d) {

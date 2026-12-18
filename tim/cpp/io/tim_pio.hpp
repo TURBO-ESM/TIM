@@ -371,7 +371,10 @@ DimId define_record_dimension(FileId file, const std::string& name);
 /// positions no map lists. When given, it is stored as the variable's
 /// _FillValue attribute. Without one, those positions get netCDF's default
 /// fill value for the type. Elements that no write reaches at all are not
-/// filled.
+/// filled. For an Int variable, the call aborts unless @p fill is a whole
+/// number in the range of int. For a Float variable, @p fill is rounded to the
+/// nearest float, and the call aborts when it is finite and beyond the range
+/// of float.
 /// @return The new variable.
 VarId define_variable(FileId file, const std::string& name, DataType type, std::span<const DimId> dims,
                       std::optional<double> fill = std::nullopt);

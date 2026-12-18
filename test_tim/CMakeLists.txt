@@ -256,6 +256,10 @@ tim_add_abort_test(record_on_fixed_dimension
   EXPECT "write_distributed: the variable's dimensions are .* the record dimension in front of them")
 tim_add_abort_test(record_past_end
   EXPECT "read_distributed: record 5 is outside the variable's 1 records")
+tim_add_abort_test(fill_not_int
+  EXPECT "define_variable: the fill value -1e\\+34 is not a whole number in the range of int")
+tim_add_abort_test(fill_beyond_float
+  EXPECT "define_variable: the fill value 1e\\+39 is beyond the range of float")
 tim_add_abort_test(region_past_end
   EXPECT "read_region: the region starts at .* which does not fit dimension 'i'")
 tim_add_abort_test(closed_file

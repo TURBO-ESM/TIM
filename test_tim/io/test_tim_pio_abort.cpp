@@ -178,6 +178,18 @@ int main(int argc, char** argv) {
         tp::init_decomp(io_system, tp::DataType::Double, std::vector<int>{static_cast<int>(per_rank * nranks)}, map);
         return finish("NO ABORT", c);
     }
+    if (c == "fill_not_int" || c == "fill_beyond_float") {
+        const tp::IoSystemId io_system = tp::init_io_system(MPI_COMM_WORLD, {});
+        const tp::FileId file =
+            tp::create_file(io_system, "pio_abort_" + c + ".nc", tp::FileFormat::Cdf2, tp::IoType::NetCDFSerial);
+        const tp::DimId i = tp::define_dimension(file, "i", 3);
+        if (c == "fill_not_int") {
+            tp::define_variable(file, "v", tp::DataType::Int, std::vector{i}, -1e34);
+        } else {
+            tp::define_variable(file, "v", tp::DataType::Float, std::vector{i}, 1e39);
+        }
+        return finish("NO ABORT", c);
+    }
     if (c == "repeated_write_index") {
         const tp::IoSystemId io_system = tp::init_io_system(MPI_COMM_WORLD, {});
         const std::vector<std::int64_t> map{1, 3 * rank_ + 2, 1};  // repeated on one compute rank and across them

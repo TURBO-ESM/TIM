@@ -55,12 +55,13 @@ TEST(Reductions, SumRealIsElementwise) {
 }
 
 TEST(Reductions, MaxRealIsElementwise) {
+    using namespace amrex::literals;
     const bool root = (TIM::pe() == TIM::root_pe());
-    amrex::Vector<amrex::Real> values{1.0, root ? 5.0 : 2.0, root ? -3.0 : -1.0};
+    amrex::Vector<amrex::Real> values{1.0_rt, root ? 5.0_rt : 2.0_rt, root ? -3.0_rt : -1.0_rt};
     TIM::max(values);
-    EXPECT_EQ(values[0], 1.0);
-    EXPECT_EQ(values[1], 5.0);
-    EXPECT_EQ(values[2], TIM::npes() > 1 ? -1.0 : -3.0);
+    EXPECT_EQ(values[0], 1.0_rt);
+    EXPECT_EQ(values[1], 5.0_rt);
+    EXPECT_EQ(values[2], TIM::npes() > 1 ? -1.0_rt : -3.0_rt);
 }
 
 TEST(Reductions, EmptyListsAreNoOps) {

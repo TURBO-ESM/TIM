@@ -10,6 +10,8 @@ INPUT                  = docs/mainpage.md tim/cpp
 USE_MDFILE_AS_MAINPAGE = docs/mainpage.md
 RECURSIVE              = YES
 FILE_PATTERNS          = *.c *.cc *.cxx *.cpp *.c++ *.h *.hpp *.hxx *.h++
+# Code in a detail namespace is internal to its module and not part of the API.
+EXCLUDE_SYMBOLS        = *::detail
 
 # Parsing
 JAVADOC_AUTOBRIEF      = YES

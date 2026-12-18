@@ -16,10 +16,12 @@
 #   --prefix DIR    Install prefix (default: $build_dir/install)
 #   --parallel N    Build with N parallel jobs
 #   --tests         Build the C++ unit tests (test_tim) and run ctest: every
-#                   case serially (label unit) plus whole executables on 2 MPI
-#                   ranks (label mpi2), so mpiexec must work in the calling
-#                   shell (on Derecho: a compute node). Requires AMReX and PIO
-#                   to be on CMAKE_PREFIX_PATH.
+#                   case serially (label unit), and whole executables on 2 and
+#                   4 MPI ranks (labels mpi2 and mpi4), so mpiexec must work in
+#                   the calling shell (on Derecho: a compute node). Tests that
+#                   need several GiB of memory (label large) are left out; run
+#                   them with ctest -L large. Requires AMReX and PIO to be on
+#                   CMAKE_PREFIX_PATH.
 
 set -eo pipefail
 
@@ -88,7 +90,7 @@ cmake --install "$build_dir"
 
 # Run the C++ unit tests if requested.
 if [[ "$run_tests" == true ]]; then
-    ctest_opts=(--test-dir "$build_dir" --output-on-failure)
+    ctest_opts=(--test-dir "$build_dir" --output-on-failure -LE large)
     [[ -n "$parallel_jobs" ]] && ctest_opts+=(-j "$parallel_jobs")
     ctest "${ctest_opts[@]}"
 fi

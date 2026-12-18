@@ -8,7 +8,8 @@
 # Targets:
 #   TIM::tim_base  abort, Time, Stagger. MPI only; never links AMReX or PIO.
 #   TIM::tim_io    the I/O layer: tim_base + PIO. Never links AMReX. Only when
-#                  TIM_ENABLE_IO is on.
+#                  TIM_ENABLE_IO is on. Debug builds, and TIM_IO_CHECK_COLLECTIVE=ON,
+#                  add a check that every compute rank makes each collective call.
 #   TIM::tim       the AMReX core (Runtime, Domain, checksums). Links tim_base
 #                  only, so a consumer of tim alone carries no PIO requirement.
 
@@ -20,6 +21,8 @@ project(TIM_cpp LANGUAGES C CXX)
 # embeds this directory, so embedding tim alone never resolves or fetches PIO.
 option(TIM_ENABLE_IO "Build the AMReX-free I/O targets (requires PIO)" ${PROJECT_IS_TOP_LEVEL})
 option(TIM_FETCH_DEPS "Fetch missing dependencies (GoogleTest, PIO)" ON)
+option(TIM_IO_CHECK_COLLECTIVE
+       "Check that every compute rank makes each collective I/O call (always on in Debug builds)" OFF)
 
 if(NOT TARGET MPI::MPI_CXX)
   find_package(MPI REQUIRED COMPONENTS CXX)
@@ -69,12 +72,22 @@ if(TIM_ENABLE_IO)
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FindOrFetchPIO.cmake)
 
   add_library(tim_io STATIC
+      io/tim_pio.cpp
+      io/tim_pio_broadcast.cpp
+      io/tim_pio_errors.cpp
       io/tim_io_decomp.cpp
   )
   add_library(TIM::tim_io ALIAS tim_io)
 
-  # tim_base supplies MPI, the include path and the C++20 requirement.
-  target_link_libraries(tim_io PUBLIC tim_base PIO::PIO_C ${_tim_cxx_runtime})
+  # tim_base supplies MPI, the include path and the C++20 requirement. PIO is
+  # private, so a consumer of tim_io cannot include pio.h by accident; the
+  # static library still puts it on consumers' link lines.
+  target_link_libraries(tim_io
+      PUBLIC tim_base
+      PRIVATE PIO::PIO_C
+      PUBLIC ${_tim_cxx_runtime})
+  target_compile_definitions(tim_io PRIVATE
+      $<$<OR:$<CONFIG:Debug>,$<BOOL:${TIM_IO_CHECK_COLLECTIVE}>>:TIM_IO_CHECK_COLLECTIVE>)
   set_target_properties(tim_io PROPERTIES CXX_EXTENSIONS OFF)
 endif()
 
@@ -141,6 +154,7 @@ if(TIM_CPP_INSTALL)
       DESTINATION include/tim/core)
   if(TIM_ENABLE_IO)
     install(FILES
+        io/tim_pio.hpp
         io/tim_io_decomp.hpp
         DESTINATION include/tim/io)
   endif()

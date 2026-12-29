@@ -219,7 +219,8 @@ struct IoSystemOptions {
     /// @brief The number of I/O ranks. It must be at least 1 and at most the
     /// number of compute ranks. The default is one I/O rank for every 4
     /// compute ranks, rounded down and capped at 32. With fewer than 4 compute
-    /// ranks, it is 1.
+    /// ranks, it is 1. When only io_rank_stride is given, the default is also
+    /// no more than the I/O ranks that fit at that stride.
     std::optional<int> n_io_ranks;
     /// @brief The distance between I/O ranks: compute ranks 0, stride,
     /// 2 * stride, and so on, are the I/O ranks. Without one, the number of
@@ -250,8 +251,11 @@ struct IoSystemOptions {
 /// @return The new I/O system.
 IoSystemId init_io_system(MPI_Comm comm, const IoSystemOptions& options);
 
-/// @brief Free an I/O system. Aborts if a file or decomposition of it is still
-/// open.
+/// @brief Free an I/O system. Collective over its compute ranks. Aborts if a
+/// file or decomposition of it is still open.
+///
+/// If a newer PIO I/O system exists on any of its compute ranks, PIO's copy of
+/// this one is kept until MPI_Finalize.
 /// @param io_system The I/O system to free.
 void free_io_system(IoSystemId io_system);
 

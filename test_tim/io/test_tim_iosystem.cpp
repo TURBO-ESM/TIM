@@ -5,6 +5,7 @@
 #include <pio.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <utility>
@@ -23,11 +24,17 @@ namespace {
 int rank = 0;
 int n_ranks = 0;
 
-// PIO's record of the only I/O system TIM holds, or null if TIM holds another
-// number. PIO numbers I/O systems by their place in a list, after TIM's own
-// I/O system for files opened alone.
-const iosystem_desc_t* pio_record_of_only_io_system() {
-    return pio_get_iosystem_from_id(3 << 16) == nullptr ? pio_get_iosystem_from_id(2 << 16) : nullptr;
+// The numbers of the PIO I/O systems in this process. PIO numbers them k << 16
+// by their place in a list. The lookup needs no MPI, so it works after
+// MPI_Finalize.
+std::vector<int> pio_io_systems() {
+    std::vector<int> ids;
+    for (int k = 1; k <= 64; ++k) {
+        if (pio_get_iosystem_from_id(k << 16) != nullptr) {
+            ids.push_back(k << 16);
+        }
+    }
+    return ids;
 }
 
 }  // namespace
@@ -39,27 +46,33 @@ TEST(IoSystem, MovingLeavesTheSourceEmpty) {
     const TIM::IoSystem target(std::move(*source));
     EXPECT_EQ(target.id(), id);
     EXPECT_EQ(source->id(), tp::IoSystemId{});
+    const std::vector<int> before = pio_io_systems();
     source.reset();
-    EXPECT_NE(pio_record_of_only_io_system(), nullptr);
+    EXPECT_EQ(pio_io_systems(), before);
 }
 
-// I/O systems may be destroyed in any order, here on different communicators,
-// with another made in between. In the end PIO holds none of them.
+// I/O systems may be destroyed in any order. Here a newer one exists only on
+// compute rank 0, yet every compute rank keeps PIO's copy of the older one,
+// because PIO frees it with collective MPI calls. The next one gets an unused
+// number.
 TEST(IoSystem, DestroyedInAnyOrder) {
-    MPI_Comm half = MPI_COMM_NULL;
-    MPI_Comm_split(MPI_COMM_WORLD, rank % 2, rank, &half);
-    {
-        std::optional<TIM::IoSystem> older(std::in_place, half);
-        const TIM::IoSystem newer(MPI_COMM_WORLD);
-        older.reset();
-        const TIM::IoSystem next(MPI_COMM_WORLD);
+    std::optional<TIM::IoSystem> older(std::in_place, MPI_COMM_WORLD);
+    const int older_pio = pio_io_systems().back();
+    MPI_Comm first = MPI_COMM_NULL;
+    MPI_Comm_split(MPI_COMM_WORLD, rank == 0 ? 0 : MPI_UNDEFINED, rank, &first);
+    std::optional<TIM::IoSystem> newer;
+    if (first != MPI_COMM_NULL) {
+        newer.emplace(first);
+        MPI_Comm_free(&first);
     }
-    MPI_Comm_free(&half);
-    EXPECT_EQ(pio_get_iosystem_from_id(1 << 16), nullptr);
+    older.reset();
+    EXPECT_NE(pio_get_iosystem_from_id(older_pio), nullptr);
+    newer.reset();
+    const TIM::IoSystem next(MPI_COMM_WORLD);  // aborts if its number is in use
 }
 
-// Another user of PIO makes an I/O system after TIM's. TIM holds back PIO's
-// free of its own while that one is alive, so PIO reuses no number in use.
+// Another user of PIO makes an I/O system after TIM's. TIM keeps PIO's copy of
+// its own until MPI_Finalize, so PIO reuses no number in use.
 TEST(IoSystem, SharesPioWithAnotherUser) {
     std::optional<TIM::IoSystem> mine(std::in_place, MPI_COMM_WORLD);
     int theirs = -1;
@@ -69,12 +82,6 @@ TEST(IoSystem, SharesPioWithAnotherUser) {
         const TIM::IoSystem next(MPI_COMM_WORLD);  // aborts if its number is in use
     }
     ASSERT_EQ(PIOc_free_iosystem(theirs), PIO_NOERR);
-    {
-        // Making it frees what TIM still holds, so PIO holds only this one.
-        const TIM::IoSystem last(MPI_COMM_WORLD);
-        EXPECT_NE(pio_record_of_only_io_system(), nullptr);
-    }
-    EXPECT_EQ(pio_get_iosystem_from_id(1 << 16), nullptr);
 }
 
 // PIO gets the I/O ranks and flow control asked for, or the defaults.
@@ -94,10 +101,11 @@ TEST(IoSystem, OptionsReachPio) {
          half,
          n_ranks / half},
         {{.n_io_ranks = half, .io_rank_stride = 1}, half, 1},
+        {{.io_rank_stride = n_ranks}, 1, n_ranks},
     };
     for (const Case& c : cases) {
         const TIM::IoSystem io_system(MPI_COMM_WORLD, c.options);
-        const iosystem_desc_t* pio = pio_record_of_only_io_system();
+        const iosystem_desc_t* pio = pio_get_iosystem_from_id(pio_io_systems().back());
         ASSERT_NE(pio, nullptr);
         ASSERT_EQ(pio->num_iotasks, c.n_io_ranks);
         for (int k = 0; k < c.n_io_ranks; ++k) {
@@ -154,5 +162,10 @@ int main(int argc, char** argv) {
     MPI_Comm_size(MPI_COMM_WORLD, &n_ranks);
     const int result = RUN_ALL_TESTS();
     MPI_Finalize();
+    // MPI_Finalize frees the PIO I/O systems that TIM held.
+    if (!pio_io_systems().empty()) {
+        std::fprintf(stderr, "PIO still holds I/O systems after MPI_Finalize.\n");
+        return 1;
+    }
     return result;
 }

@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "abort_test_log.hpp"
 #include "io/tim_pio.hpp"
 
 namespace tp = TIM::pio;
@@ -63,7 +64,8 @@ struct Setup {
     std::vector<int> dims{3 * nranks};
 
     explicit Setup(const double wait_limit_s = 300.0) {
-        io_system = tp::init_io_system(MPI_COMM_WORLD, {1, 1, tp::Rearranger::Box, wait_limit_s});
+        io_system =
+            tp::init_io_system(MPI_COMM_WORLD, {.n_io_ranks = 1, .io_rank_stride = 1, .wait_limit_s = wait_limit_s});
         for (int n = 1; n <= 3; ++n) {
             map.push_back(3 * rank_ + n);
         }
@@ -100,7 +102,7 @@ int flush_failure(const std::string& kind_name) {
     int usable = stat(dir.c_str(), &info) == 0 ? 1 : 0;
 
     const tp::IoSystemId io_system =
-        tp::init_io_system(MPI_COMM_WORLD, {nranks > 1 ? 2 : 1, 1, tp::Rearranger::Box, 300.0});
+        tp::init_io_system(MPI_COMM_WORLD, {.n_io_ranks = nranks > 1 ? 2 : 1, .io_rank_stride = 1});
     const int per_rank = 250000;  // 2 MB of doubles on each compute rank
     std::vector<std::int64_t> map;
     for (int n = 1; n <= per_rank; ++n) {
@@ -148,18 +150,7 @@ int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank_);
     MPI_Comm_size(MPI_COMM_WORLD, &nranks);
-    // ctest runs the cases through run_abort_test.cmake, which prints these
-    // files when the run ends. Output written to a file survives MPI_Abort,
-    // while the MPI launcher may drop output that is still on its way to it.
-    if (const char* log = std::getenv("TIM_ABORT_TEST_LOG")) {
-        const std::string path = std::string(log) + ".rank" + std::to_string(rank_);
-        if (std::freopen(path.c_str(), "w", stderr) == nullptr || dup2(fileno(stderr), STDOUT_FILENO) < 0) {
-            std::printf("NO ABORT: cannot write %s\n", path.c_str());
-            MPI_Abort(MPI_COMM_WORLD, 1);
-        }
-        std::setvbuf(stderr, nullptr, _IONBF, 0);
-        std::setvbuf(stdout, nullptr, _IONBF, 0);
-    }
+    write_output_to_log();
     const std::string c = argc > 1 ? argv[1] : "";
     const int last = nranks - 1;
 
@@ -183,7 +174,7 @@ int main(int argc, char** argv) {
         if (nranks < 2) {
             return finish("SKIPPED", "the case needs two ranks or more");
         }
-        const tp::IoSystemId io_system = tp::init_io_system(MPI_COMM_WORLD, {});
+        const tp::IoSystemId io_system = tp::init_io_system(MPI_COMM_WORLD, {.n_io_ranks = 1});
         const std::int64_t per_rank = (std::int64_t{1} << 28) / (nranks - 1) + 1;
         std::vector<std::int64_t> map(static_cast<std::size_t>(per_rank));
         for (std::int64_t n = 0; n < per_rank; ++n) {
@@ -202,6 +193,10 @@ int main(int argc, char** argv) {
         } else {
             tp::define_variable(file, "v", tp::DataType::Float, std::vector{i}, 1e39);
         }
+        return finish("NO ABORT", c);
+    }
+    if (c == "max_pending_below_minus_one") {
+        tp::init_io_system(MPI_COMM_WORLD, {.to_io_ranks = {.max_pending = -2}});
         return finish("NO ABORT", c);
     }
     if (c == "repeated_write_index") {

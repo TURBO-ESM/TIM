@@ -70,16 +70,21 @@ function(tim_add_mpi_test target)
   endforeach()
 endfunction()
 
-# tim_add_abort_test(<case> [IO_TYPE <type>] [RANKS <n>] [LARGE] EXPECT <regex>)
-#   Run test_tim_pio_abort <case> [<type>] on n ranks (2 by default), as ctest
-#   entry test_tim_pio_abort_<case>[_<type>] with label mpi<n>, or with label
-#   large when LARGE is given. It passes when the output matches EXPECT, fails
-#   when the program prints "NO ABORT", and is skipped when it prints "SKIPPED".
-#   run_abort_test.cmake runs it, so that each rank writes its output to a file
-#   and no message is lost when MPI_Abort ends the job.
+# tim_add_abort_test(<case> [PROGRAM <target>] [IO_TYPE <type>] [RANKS <n>] [LARGE]
+#                    EXPECT <regex>)
+#   Run <target> <case> [<type>] on n ranks (2 by default), as ctest entry
+#   <target>_<case>[_<type>] with label mpi<n>, or with label large when LARGE
+#   is given. The target is test_tim_pio_abort by default. It passes when the
+#   output matches EXPECT, fails when the program prints "NO ABORT", and is
+#   skipped when it prints "SKIPPED". run_abort_test.cmake runs it, so that
+#   each rank writes its output to a file and no message is lost when
+#   MPI_Abort ends the job.
 function(tim_add_abort_test case)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "LARGE" "IO_TYPE;RANKS;EXPECT" "")
-  set(name test_tim_pio_abort_${case})
+  cmake_parse_arguments(PARSE_ARGV 1 arg "LARGE" "PROGRAM;IO_TYPE;RANKS;EXPECT" "")
+  if(NOT arg_PROGRAM)
+    set(arg_PROGRAM test_tim_pio_abort)
+  endif()
+  set(name ${arg_PROGRAM}_${case})
   if(arg_IO_TYPE)
     string(APPEND name _${arg_IO_TYPE})
   endif()
@@ -94,7 +99,7 @@ function(tim_add_abort_test case)
     COMMAND ${CMAKE_COMMAND} -DLOG=${CMAKE_CURRENT_BINARY_DIR}/abort_logs/${name}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_abort_test.cmake --
             ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${arg_RANKS} ${MPIEXEC_PREFLAGS}
-            $<TARGET_FILE:test_tim_pio_abort> ${MPIEXEC_POSTFLAGS} ${case} ${arg_IO_TYPE})
+            $<TARGET_FILE:${arg_PROGRAM}> ${MPIEXEC_POSTFLAGS} ${case} ${arg_IO_TYPE})
   set_tests_properties(${name} PROPERTIES
     LABELS "${label}" PROCESSORS ${arg_RANKS} TIMEOUT 120
     PASS_REGULAR_EXPRESSION "${arg_EXPECT}"
@@ -135,6 +140,14 @@ add_executable(test_tim_pio
 
 add_executable(test_tim_pio_abort
   io/test_tim_pio_abort.cpp
+)
+
+add_executable(test_tim_iosystem
+  io/test_tim_iosystem.cpp
+)
+
+add_executable(test_tim_iosystem_abort
+  io/test_tim_iosystem_abort.cpp
 )
 
 add_executable(test_tim_runtime_owner
@@ -188,6 +201,17 @@ target_link_libraries(test_tim_pio_abort
   PIO::PIO_C
 )
 
+target_link_libraries(test_tim_iosystem
+  GTest::gtest
+  tim_io
+  PIO::PIO_C
+)
+
+target_link_libraries(test_tim_iosystem_abort
+  tim_io
+  PIO::PIO_C
+)
+
 target_link_libraries(test_tim_io_decomp
   GTest::gtest_main
   tim_io
@@ -233,6 +257,10 @@ gtest_discover_tests(test_tim_pio
   DISCOVERY_MODE PRE_TEST
   PROPERTIES LABELS "unit" TIMEOUT 300)
 
+gtest_discover_tests(test_tim_iosystem
+  DISCOVERY_MODE PRE_TEST
+  PROPERTIES LABELS "unit" TIMEOUT 120)
+
 gtest_discover_tests(test_tim_runtime_owner
   DISCOVERY_MODE PRE_TEST
   PROPERTIES LABELS "unit")
@@ -263,6 +291,7 @@ foreach(tim_test test_tim_io_smoke test_tim_runtime_owner test_tim_runtime_guest
 endforeach()
 
 tim_add_mpi_test(test_tim_pio RANKS 2 4)
+tim_add_mpi_test(test_tim_iosystem RANKS 2 4 TIMEOUT 120)
 
 # The cases in which TIM::pio must abort, one ctest entry each.
 tim_add_abort_test(wrong_type
@@ -285,6 +314,8 @@ tim_add_abort_test(closed_file
   EXPECT "sync_file: file 0 is not open")
 tim_add_abort_test(free_io_system_with_open_file
   EXPECT "free_io_system: 1 files and 2 decompositions of the I/O system are still open")
+tim_add_abort_test(max_pending_below_minus_one
+  EXPECT "init_io_system: max_pending is -2; it must be -1 or more")
 tim_add_abort_test(repeated_write_index
   EXPECT "init_decomp: the maps list the global element \\(0\\) \\(map entry 1\\) more than once")
 # About 3 GiB of maps in all.
@@ -306,3 +337,7 @@ if(TIM_IO_CHECK_COLLECTIVE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
   tim_add_abort_test(collective_region_type
     EXPECT "read_region: compute rank [01] is in this call, but another compute rank")
 endif()
+
+# MPI_Finalize while an I/O system is alive.
+tim_add_abort_test(finalize_with_live_io_system PROGRAM test_tim_iosystem_abort
+  EXPECT "MPI_Finalize was called while 1 I/O system\\(s\\) still alive")

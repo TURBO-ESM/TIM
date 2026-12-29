@@ -63,7 +63,7 @@ std::string path_for(const std::string& tag) {
 tp::IoSystemId make_io_system(const MPI_Comm comm = MPI_COMM_WORLD, const tp::Rearranger r = tp::Rearranger::Box) {
     int n = 0;
     MPI_Comm_size(comm, &n);
-    return tp::init_io_system(comm, {std::min(n, 2), 1, r, 300.0});
+    return tp::init_io_system(comm, {.n_io_ranks = std::min(n, 2), .io_rank_stride = 1, .rearranger = r});
 }
 
 // The distributed test array: nk levels of nj rows of ni points. The first w

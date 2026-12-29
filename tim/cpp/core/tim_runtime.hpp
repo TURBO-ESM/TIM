@@ -10,8 +10,11 @@ namespace TIM {
 
 /// @brief RAII encapsulation of the infrastructure runtime. Brings up MPI and
 /// AMReX in order on construction, and shuts them down in reverse order on
-/// destruction. (Future additional infrastructure dependencies, e.g. parallel I/O,
-/// will be added here without affecting clients of this class.)
+/// destruction.
+///
+/// I/O systems (TIM::IoSystem) are not part of the runtime: the caller makes
+/// and destroys them. TIM's I/O layer aborts if MPI is finalized while one is
+/// still alive.
 ///
 /// Whether TIM owns MPI is an explicit caller decision, made by picking a
 /// constructor: (A) owner mode initializes and finalizes MPI (solo drivers);

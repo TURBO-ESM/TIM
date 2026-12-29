@@ -1,4 +1,4 @@
-# Runs one case of test_tim_pio_abort under MPI and then prints what its ranks
+# Runs one case of an abort-test program under MPI and then prints what its ranks
 # wrote, for ctest to match:
 #   cmake -DLOG=<prefix> -P run_abort_test.cmake -- <mpiexec command...>
 # Each rank writes its output to <prefix>.rank<r> instead of passing it through

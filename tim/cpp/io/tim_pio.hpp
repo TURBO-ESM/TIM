@@ -199,18 +199,42 @@ struct FileHeader {
     std::vector<Attribute> attributes;  ///< The file's own (global) attributes.
 };
 
+/// @brief How the data of reads and writes travels between compute ranks and
+/// I/O ranks, in one direction. PIO uses these settings to move the data of
+/// distributed reads and writes, and to make a decomposition.
+struct FlowControl {
+    /// @brief The most messages a compute rank may have pending at once, or
+    /// -1 for no limit. With 0, PIO sends all of the data with one
+    /// MPI_Alltoallw call instead of point-to-point messages.
+    int max_pending = 0;
+    /// @brief Whether a sender waits until its receiver says that it is
+    /// ready. Used only when max_pending is not 0.
+    bool handshake = false;
+    /// @brief Whether to send without blocking. Used when max_pending is not 0.
+    bool nonblocking_send = false;
+};
+
 /// @brief The settings of a new I/O system.
 struct IoSystemOptions {
-    /// @brief The number of I/O ranks. At least 1, and at most the number of
-    /// compute ranks.
-    int n_io_ranks = 1;
+    /// @brief The number of I/O ranks. It must be at least 1 and at most the
+    /// number of compute ranks. The default is one I/O rank for every 4
+    /// compute ranks, rounded down and capped at 32. With fewer than 4 compute
+    /// ranks, it is 1. When only io_rank_stride is given, the default is also
+    /// no more than the I/O ranks that fit at that stride.
+    std::optional<int> n_io_ranks;
     /// @brief The distance between I/O ranks: compute ranks 0, stride,
-    /// 2 * stride, and so on, are the I/O ranks.
-    int io_rank_stride = 1;
+    /// 2 * stride, and so on, are the I/O ranks. Without one, the number of
+    /// compute ranks divided by the number of I/O ranks, which spreads the I/O
+    /// ranks evenly over the compute ranks.
+    std::optional<int> io_rank_stride;
     /// @brief The rearranger of decompositions from init_decomp(). Those from
     /// init_read_decomp() always use Rearranger::Subset, because PIO needs it
     /// when compute ranks list the same element.
     Rearranger rearranger = Rearranger::Box;
+    /// @brief How data travels from compute ranks to I/O ranks, as in writes.
+    FlowControl to_io_ranks;
+    /// @brief How data travels from I/O ranks to compute ranks, as in reads.
+    FlowControl from_io_ranks;
     /// @brief How many seconds a compute rank waits for the others before the
     /// collective-call check aborts the run. Used only when that check is on.
     double wait_limit_s = 300.0;
@@ -220,16 +244,18 @@ struct IoSystemOptions {
 
 /// @brief Make an I/O system over a communicator. Collective over @p comm.
 ///
-/// I/O systems should be freed in the reverse order of their creation. PIO
-/// reuses the number of a freed I/O system that was not the newest, and
-/// init_io_system() aborts when a new I/O system would get a number in use.
+/// I/O systems may be freed in any order. Every I/O system must be freed
+/// before MPI_Finalize, which aborts otherwise.
 /// @param comm The compute ranks. init_io_system() keeps its own copy.
 /// @param options The I/O ranks and rearranger.
 /// @return The new I/O system.
 IoSystemId init_io_system(MPI_Comm comm, const IoSystemOptions& options);
 
-/// @brief Free an I/O system. Aborts if a file or decomposition of it is still
-/// open.
+/// @brief Free an I/O system. Collective over its compute ranks. Aborts if a
+/// file or decomposition of it is still open.
+///
+/// If a newer PIO I/O system exists on any of its compute ranks, PIO's copy of
+/// this one is kept until MPI_Finalize.
 /// @param io_system The I/O system to free.
 void free_io_system(IoSystemId io_system);
 

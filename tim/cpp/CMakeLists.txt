@@ -76,6 +76,7 @@ if(TIM_ENABLE_IO)
       io/tim_pio_broadcast.cpp
       io/tim_pio_errors.cpp
       io/tim_io_decomp.cpp
+      io/tim_iosystem.cpp
   )
   add_library(TIM::tim_io ALIAS tim_io)
 
@@ -156,6 +157,7 @@ if(TIM_CPP_INSTALL)
     install(FILES
         io/tim_pio.hpp
         io/tim_io_decomp.hpp
+        io/tim_iosystem.hpp
         DESTINATION include/tim/io)
   endif()
 endif()

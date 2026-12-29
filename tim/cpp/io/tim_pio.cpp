@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "core/tim_abort.hpp"
 #include "io/tim_pio_broadcast.hpp"
 #include "io/tim_pio_errors.hpp"
 
@@ -170,9 +171,18 @@ struct Tables {
     Table<FileRecord> files;
     Table<AloneFileRecord> alone_files;
     // A PIO I/O system on MPI_COMM_SELF for the _alone functions. It lives from the
-    // first init_io_system() on this compute rank to the last free_io_system(), so
-    // PIO never reuses its number for an I/O system that is still in use.
+    // first init_io_system() on this compute rank to the last free_io_system().
     int self_io_system = -1;
+    // TIM's PIO I/O systems, oldest first. PIO numbers a new I/O system by its
+    // position in a list of every I/O system in the process, other PIO users'
+    // included. Freeing one before a newer one would give the next new I/O system
+    // a number still in use, so TIM holds back PIO's free of an I/O system while
+    // a newer one exists, or until MPI_Finalize.
+    struct PioIoSystem {
+        int id = -1;
+        bool held = false;
+    };
+    std::vector<PioIoSystem> pio_io_systems;
 };
 
 Tables& tables() {
@@ -393,9 +403,10 @@ const Variable& variable_of(const FileHeader& header, const int index, const Whe
 constexpr int kMaxCheckedIoSystems = 64;
 
 int make_pio_iosystem(const MPI_Comm comm, const int n_io_ranks, const int stride, const int rearranger,
-                      const Where& where) {
-    // PIO numbers a new I/O system by its position in a list, so after an I/O system that
-    // is not the newest is freed, a new I/O system gets the number of one in use.
+                      const FlowControl& to_io_ranks, const FlowControl& from_io_ranks, const Where& where) {
+    // TIM frees its PIO I/O systems from the end of PIO's list (see
+    // Tables::pio_io_systems), but another user of PIO in this process may not.
+    // Check that PIO did not give the new I/O system a number still in use.
     bool in_use[kMaxCheckedIoSystems + 1] = {};
     for (int k = 1; k <= kMaxCheckedIoSystems; ++k) {
         PIOc_iosystem_is_active(k << 16, &in_use[k]);
@@ -405,11 +416,49 @@ int make_pio_iosystem(const MPI_Comm comm, const int n_io_ranks, const int strid
     const int k = id >> 16;
     if (k >= 1 && k <= kMaxCheckedIoSystems && in_use[k]) {
         fail(where,
-             "PIO gave the new I/O system the number of an I/O system still in use. That happens when an I/O system "
-             "other than the newest was freed. Free I/O systems in the reverse order of their creation.");
+             "PIO gave the new I/O system the number of an I/O system still in use. Another user of PIO in this "
+             "process freed an I/O system other than its newest.");
     }
     check(PIOc_set_iosystem_error_handling(id, PIO_RETURN_ERROR, nullptr), where, "PIOc_set_iosystem_error_handling");
+    // Set the flow control of data sent to the I/O ranks (when writing) and
+    // from them (when reading). Each decomposition copies these settings when
+    // it is made, so they are set first.
+    check(PIOc_set_rearr_opts(id, PIO_REARR_COMM_P2P, PIO_REARR_COMM_FC_2D_ENABLE, to_io_ranks.handshake,
+                              to_io_ranks.nonblocking_send, to_io_ranks.max_pending, from_io_ranks.handshake,
+                              from_io_ranks.nonblocking_send, from_io_ranks.max_pending),
+          where, "PIOc_set_rearr_opts");
+    tables().pio_io_systems.push_back({id});
     return id;
+}
+
+// Whether PIO holds an I/O system made after the one numbered id.
+bool pio_has_newer(const int id) {
+    for (int k = (id >> 16) + 1; k <= kMaxCheckedIoSystems; ++k) {
+        bool active = false;
+        PIOc_iosystem_is_active(k << 16, &active);
+        if (active) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Free the held PIO I/O systems at the end of the list, newest first. Unless
+// at_finalize, stop at one that PIO holds a newer I/O system than.
+void free_held_pio_iosystems(const bool at_finalize, const Where& where) {
+    std::vector<Tables::PioIoSystem>& list = tables().pio_io_systems;
+    while (!list.empty() && list.back().held && (at_finalize || !pio_has_newer(list.back().id))) {
+        check(PIOc_free_iosystem(list.back().id), where, "PIOc_free_iosystem");
+        list.pop_back();
+    }
+}
+
+// Free a PIO I/O system made by make_pio_iosystem(), or hold it (see
+// Tables::pio_io_systems).
+void free_pio_iosystem(const int id, const Where& where) {
+    std::vector<Tables::PioIoSystem>& list = tables().pio_io_systems;
+    std::find_if(list.begin(), list.end(), [&](const Tables::PioIoSystem& s) { return s.id == id; })->held = true;
+    free_held_pio_iosystems(false, where);
 }
 
 // --- headers -----------------------------------------------------------------------
@@ -519,6 +568,25 @@ int open_through_self(const std::string& path, const Where& where) {
     int io_type = PIO_IOTYPE_NETCDF;
     check(PIOc_openfile2(tables().self_io_system, &ncid, &io_type, path.c_str(), PIO_NOWRITE), where, "PIOc_openfile2");
     return ncid;
+}
+
+int abort_if_io_system_alive(MPI_Comm /*comm*/, int /*keyval*/, void* /*value*/, void* /*extra*/) {
+    if (const int n = tables().io_systems.count(); n > 0) {
+        TIM::abort("TIM::pio: MPI_Finalize was called while " + std::to_string(n) +
+                   " I/O system(s) still alive. Free every I/O system before MPI_Finalize.");
+    }
+    free_held_pio_iosystems(true, Where{"MPI_Finalize"});
+    return MPI_SUCCESS;
+}
+
+void register_finalize_check() {
+    static bool set = false;
+    if (!set) {
+        int keyval = MPI_KEYVAL_INVALID;
+        MPI_Comm_create_keyval(MPI_COMM_NULL_COPY_FN, abort_if_io_system_alive, &keyval, nullptr);
+        MPI_Comm_set_attr(MPI_COMM_SELF, keyval, nullptr);
+        set = true;
+    }
 }
 
 int self_io_system(const Where& where) {
@@ -1011,32 +1079,45 @@ IoSystemId init_io_system(const MPI_Comm comm, const IoSystemOptions& options) {
     const Where where{"init_io_system"};
     IoSystemRecord io_system;
     MPI_Comm_size(comm, &io_system.size);
-    if (options.n_io_ranks < 1 || options.io_rank_stride < 1 ||
-        static_cast<std::int64_t>(options.n_io_ranks - 1) * options.io_rank_stride >= io_system.size) {
-        fail(where, std::to_string(options.n_io_ranks) + " I/O ranks with stride " +
-                        std::to_string(options.io_rank_stride) + " do not fit in " + std::to_string(io_system.size) +
-                        " compute ranks.");
+    // Without a number of I/O ranks, one for every 4 compute ranks, rounded
+    // down and capped at 32, with at least 1.
+    constexpr int kComputeRanksPerIoRank = 4;
+    constexpr int kMaxDefaultIoRanks = 32;
+    const int n_io_ranks =
+        options.n_io_ranks.value_or(std::clamp(io_system.size / kComputeRanksPerIoRank, 1, kMaxDefaultIoRanks));
+    const int stride = options.io_rank_stride.value_or(std::max(1, io_system.size / std::max(1, n_io_ranks)));
+    if (n_io_ranks < 1 || stride < 1 || static_cast<std::int64_t>(n_io_ranks - 1) * stride >= io_system.size) {
+        fail(where, std::to_string(n_io_ranks) + " I/O ranks with stride " + std::to_string(stride) +
+                        " do not fit in " + std::to_string(io_system.size) + " compute ranks.");
+    }
+    for (const FlowControl* flow : {&options.to_io_ranks, &options.from_io_ranks}) {
+        if (flow->max_pending < -1) {
+            fail(where, "max_pending is " + std::to_string(flow->max_pending) + "; it must be -1 or more.");
+        }
     }
     if (!(options.wait_limit_s > 0.0)) {
         fail(where, "wait_limit_s must be positive.");
     }
     MPI_Comm_dup(comm, &io_system.comm);
     MPI_Comm_rank(io_system.comm, &io_system.rank);
-    io_system.n_io_ranks = options.n_io_ranks;
+    io_system.n_io_ranks = n_io_ranks;
     io_system.rearranger = options.rearranger;
     io_system.wait_limit_s = options.wait_limit_s;
-    check_collective(io_system, where,
-                     Signature(where)
-                         .add(options.n_io_ranks)
-                         .add(options.io_rank_stride)
-                         .add(static_cast<std::int64_t>(options.rearranger)));
+    Signature signature(where);
+    signature.add(n_io_ranks).add(stride).add(static_cast<std::int64_t>(options.rearranger));
+    for (const FlowControl* flow : {&options.to_io_ranks, &options.from_io_ranks}) {
+        signature.add(flow->max_pending).add(flow->handshake ? 1 : 0).add(flow->nonblocking_send ? 1 : 0);
+    }
+    check_collective(io_system, where, signature);
+    register_finalize_check();
+    free_held_pio_iosystems(false, where);
     Tables& t = tables();
     if (t.io_systems.count() == 0) {
-        t.self_io_system = make_pio_iosystem(MPI_COMM_SELF, 1, 1, PIO_REARR_BOX, where);
+        t.self_io_system = make_pio_iosystem(MPI_COMM_SELF, 1, 1, PIO_REARR_BOX, {}, {}, where);
     }
-    io_system.pio =
-        make_pio_iosystem(io_system.comm, options.n_io_ranks, options.io_rank_stride,
-                          options.rearranger == Rearranger::Subset ? PIO_REARR_SUBSET : PIO_REARR_BOX, where);
+    io_system.pio = make_pio_iosystem(io_system.comm, n_io_ranks, stride,
+                                      options.rearranger == Rearranger::Subset ? PIO_REARR_SUBSET : PIO_REARR_BOX,
+                                      options.to_io_ranks, options.from_io_ranks, where);
     return IoSystemId{t.io_systems.add(io_system)};
 }
 
@@ -1054,11 +1135,11 @@ void free_io_system(const IoSystemId id) {
     if (t.io_systems.count() == 1 && t.alone_files.count() > 0) {
         fail(where, "a file opened alone is still open on this compute rank. Close it before the last I/O system.");
     }
-    check(PIOc_free_iosystem(io_system.pio), where, "PIOc_free_iosystem");
     MPI_Comm_free(&io_system.comm);
+    free_pio_iosystem(io_system.pio, where);
     t.io_systems.remove(id.value);
     if (t.io_systems.count() == 0) {
-        check(PIOc_free_iosystem(t.self_io_system), where, "PIOc_free_iosystem");
+        free_pio_iosystem(t.self_io_system, where);
         t.self_io_system = -1;
     }
 }
